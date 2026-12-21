@@ -255,3 +255,52 @@ def test_invalid_script_is_reported_without_config_secrets(
     assert str(tmp_path / "missing") in result.stderr
     assert "device secret command" not in result.stderr
     assert "repository secret command" not in result.stderr
+
+
+def test_btrfs_script_gets_backend_specific_options(
+    runner, tmp_path, backup_setup, script
+):
+    source = tmp_path / "source"
+    source.mkdir()
+    device = cp.BtrFSRsyncConfig.model_validate(
+        {
+            "Backend": "btrfs-rsync",
+            "UUID": "12345678-1234-5678-1234-567812345678",
+            "BackupRepositoryFolder": "repo",
+            "DevicePassCmd": "device-password",
+            "Files": [],
+            "FilesDest": "files",
+            "Folders": {str(source): "destination"},
+            "PreScript": [str(script), "pre"],
+        }
+    )
+    result = invoke_backup(
+        runner, tmp_path, cp.Configuration(DeviceConfigurations=[device])
+    )
+    assert result.exit_code == 0
+    env = read_events(backup_setup)[0]["env"]
+    assert env["BUTTER_BACKUP_BACKEND"] == "btrfs-rsync"
+    assert env["BUTTER_BACKUP_FILES_DEST"] == "files"
+    assert json.loads(env["BUTTER_BACKUP_FOLDERS"]) == {str(source): "destination"}
+    assert "BUTTER_BACKUP_REPOSITORY_PASS_CMD" not in env
+
+
+def test_failed_pre_script_continues_to_next_device(  # noqa: PLR0913, PLR0917
+    runner, tmp_path, monkeypatch, backup_setup, device, script
+):
+    monkeypatch.setenv("FAIL_PRE", "1")
+    first = device.model_copy(
+        update={"PreScript": [script, "pre"], "PostScript": [script, "post"]}
+    )
+    second = device.model_copy(
+        update={"Name": "second", "PostScript": [script, "post"]}
+    )
+    result = invoke_backup(
+        runner, tmp_path, cp.Configuration(DeviceConfigurations=[first, second])
+    )
+    assert result.exit_code == 1
+    events = read_events(backup_setup)
+    assert [
+        event["env"]["BUTTER_BACKUP_NAME"] for event in events if "env" in event
+    ] == ["disk", "disk", "second"]
+    assert sum(event.get("event") == "backup" for event in events) == 1
