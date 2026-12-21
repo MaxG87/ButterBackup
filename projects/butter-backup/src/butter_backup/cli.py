@@ -2,6 +2,7 @@
 import enum
 import json
 import os
+import subprocess
 import sys
 import typing as t
 from collections.abc import Callable
@@ -14,6 +15,7 @@ import shell_interface as sh
 import storage_device_managers as sdm
 import typer
 from loguru import logger
+from pydantic.alias_generators import to_snake
 
 from . import __version__
 from . import backup_backends as bb
@@ -178,6 +180,49 @@ def _unmount_errmsg(cfg: cp.DeviceConfiguration, e: sdm.UnmountError) -> str:
     return f"Aushängen des Speichermediums {cfg.Name} ist fehlgeschlagen. Die Fehlermeldung ist: {stderr}"
 
 
+def _script_environment(
+    config: cp.Configuration, device: cp.DeviceConfiguration
+) -> dict[str, str]:
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("BUTTER_BACKUP_")
+    }
+    options = config.model_dump(
+        mode="json", exclude={"DeviceConfigurations"}, exclude_none=True
+    )
+    options.update(device.model_dump(mode="json", exclude_none=True))
+    for key, value in options.items():
+        env_key = f"BUTTER_BACKUP_{to_snake(key).upper()}"
+        env[env_key] = value if isinstance(value, str) else json.dumps(value)
+    return env
+
+
+def _run_script(
+    script: Path | list[str | Path] | None,
+    name: str,
+    config: cp.Configuration,
+    device: cp.DeviceConfiguration,
+) -> bool:
+    if script is None:
+        return True
+    args = script if isinstance(script, list) else [script]
+    command = [str(Path(args[0]).resolve()), *(str(arg) for arg in args[1:])]
+    try:
+        result = subprocess.run(
+            command, env=_script_environment(config, device), check=False
+        )
+    except OSError as e:
+        _print_error(f"{name} für {device.Name} konnte nicht gestartet werden: {e}")
+        return False
+    if result.returncode != 0:
+        _print_error(
+            f"{name} für {device.Name} ist fehlgeschlagen (Exit-Code {result.returncode})."
+        )
+        return False
+    return True
+
+
 def _close_single_device(
     cfg: cp.DeviceConfiguration,
     mounted_devices: t.Mapping[str, t.Mapping[Path, sdm.MountOptions]],
@@ -311,27 +356,37 @@ def backup(
                 ),
             ):
                 continue
-            backend = bb.BackupBackend.from_config(cfg)
-            sh.refresh_sudo(parsed_config.SudoPassCmd)
-            open_dir = parsed_config.OpenDirectory
-            dest = open_dir / cfg.Name if open_dir is not None else None
             try:
-                with (
-                    sdm.decrypted_device(cfg.device(), cfg.DevicePassCmd) as decrypted,
-                    sdm.mounted_device(
-                        decrypted, dest, compression=cfg.compression()
-                    ) as mount_dir,
-                ):
-                    had_unmount_error |= not backend.do_backup(
-                        mount_dir, parsed_config.SudoPassCmd
-                    )
-                    # A backup could take so long that the sudo session expires. In this
-                    # case the user would have to enter the password again to unmount and
-                    # close the device. To prevent this, the sudo session is refreshed.
-                    sh.refresh_sudo(parsed_config.SudoPassCmd)
-            except sdm.UnmountError as e:
-                _print_error(_unmount_errmsg(cfg, e))
-                had_unmount_error = True
+                if not _run_script(cfg.PreScript, "PreScript", parsed_config, cfg):
+                    had_unmount_error = True
+                    continue
+                backend = bb.BackupBackend.from_config(cfg)
+                sh.refresh_sudo(parsed_config.SudoPassCmd)
+                open_dir = parsed_config.OpenDirectory
+                dest = open_dir / cfg.Name if open_dir is not None else None
+                try:
+                    with (
+                        sdm.decrypted_device(
+                            cfg.device(), cfg.DevicePassCmd
+                        ) as decrypted,
+                        sdm.mounted_device(
+                            decrypted, dest, compression=cfg.compression()
+                        ) as mount_dir,
+                    ):
+                        had_unmount_error |= not backend.do_backup(
+                            mount_dir, parsed_config.SudoPassCmd
+                        )
+                        # A backup could take so long that the sudo session expires. In this
+                        # case the user would have to enter the password again to unmount and
+                        # close the device. To prevent this, the sudo session is refreshed.
+                        sh.refresh_sudo(parsed_config.SudoPassCmd)
+                except sdm.UnmountError as e:
+                    _print_error(_unmount_errmsg(cfg, e))
+                    had_unmount_error = True
+            finally:
+                had_unmount_error |= not _run_script(
+                    cfg.PostScript, "PostScript", parsed_config, cfg
+                )
     except sh.PassCmdError as e:
         _print_error(_pass_cmd_errmsg("backup", e))
         raise typer.Exit(1) from None

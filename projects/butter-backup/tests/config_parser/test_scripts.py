@@ -27,8 +27,12 @@ def test_script_paths_parse_and_roundtrip(
     script = tmp_path / "script"
     script.write_text("#!/bin/sh\n")
     script.chmod(0o755)
-    device_config[field] = [str(script), "arg with spaces", "--option"] if with_args else str(script)
-    config = cp.parse_configuration(json.dumps({"DeviceConfigurations": [device_config]}))
+    device_config[field] = (
+        [str(script), "arg with spaces", "--option"] if with_args else str(script)
+    )
+    config = cp.parse_configuration(
+        json.dumps({"DeviceConfigurations": [device_config]})
+    )
     expected = [script, "arg with spaces", "--option"] if with_args else script
     assert getattr(config.DeviceConfigurations[0], field) == expected
     assert cp.parse_configuration(config.model_dump_json()) == config
