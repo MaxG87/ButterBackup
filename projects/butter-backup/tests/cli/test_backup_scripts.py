@@ -9,6 +9,8 @@ import pytest
 from butter_backup import cli
 from butter_backup import config_parser as cp
 
+from . import assert_is_error_result
+
 
 @pytest.fixture
 def script(tmp_path: Path) -> Path:
@@ -237,3 +239,19 @@ def test_hooks_are_scoped_to_each_device(
     hooks = [event for event in read_events(backup_setup) if "env" in event]
     assert [hook["env"]["BUTTER_BACKUP_NAME"] for hook in hooks] == ["disk", "second"]
     assert "BUTTER_BACKUP_PRE_SCRIPT" not in hooks[1]["env"]
+
+
+@pytest.mark.parametrize("command", ["backup", "open", "close"])
+def test_invalid_script_is_reported_without_config_secrets(
+    command, runner, tmp_path, device
+):
+    config = device.model_dump(mode="json")
+    config["PreScript"] = str(tmp_path / "missing")
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"DeviceConfigurations": [config]}))
+    result = runner.invoke(cli.app, [command, "--config", str(path)])
+    assert_is_error_result(result, expected_exit_code=2)
+    assert "PreScript" in result.stderr
+    assert str(tmp_path / "missing") in result.stderr
+    assert "device secret command" not in result.stderr
+    assert "repository secret command" not in result.stderr

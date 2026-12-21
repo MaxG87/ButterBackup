@@ -15,6 +15,7 @@ import shell_interface as sh
 import storage_device_managers as sdm
 import typer
 from loguru import logger
+from pydantic import ValidationError
 from pydantic.alias_generators import to_snake
 
 from . import __version__
@@ -54,6 +55,16 @@ def get_default_config_paths() -> list[Path]:
     ]
 
 
+def _parse_config_file(path: Path) -> cp.Configuration:
+    try:
+        return cp.parse_configuration_by_extension(path.read_text(), path.suffix)
+    except ValidationError as error:
+        for detail in error.errors(include_input=False, include_url=False):
+            location = ".".join(str(part) for part in detail["loc"])
+            _print_error(f"Ungültige Konfiguration ({location}): {detail['msg']}")
+        raise typer.Exit(2) from None
+
+
 def _read_configuration(config: Path | None) -> cp.Configuration:
     if config is not None:
         if config.suffix not in SUPPORTED_CONFIG_SUFFIXES:
@@ -61,13 +72,11 @@ def _read_configuration(config: Path | None) -> cp.Configuration:
                 "Konfigurationsdatei muss auf .json, .json5, .toml oder .yaml enden.",
                 param_hint="'--config'",
             )
-        return cp.parse_configuration_by_extension(config.read_text(), config.suffix)
+        return _parse_config_file(config)
 
     for maybe_config in get_default_config_paths():
         if maybe_config.exists():
-            return cp.parse_configuration_by_extension(
-                maybe_config.read_text(), maybe_config.suffix
-            )
+            return _parse_config_file(maybe_config)
 
     tried = ", ".join(str(path) for path in get_default_config_paths())
     _print_error(
