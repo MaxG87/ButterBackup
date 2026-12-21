@@ -91,8 +91,8 @@ anzulegen. Das schließt die konkret zu sichernden Dateien und Verzeichnisse
 ein.
 
 Beispiele für Konfigurationsdateien befinden sich im Verzeichnis `examples/`.
-Es existiert eine Datei pro unterstütztem Format. Jede Beispieldatei enthält
-alle möglichen, auch optionale, Felder und je ein Beispiel für beide Module.
+Es existiert eine Datei pro unterstütztem Format mit je einem Beispiel für beide
+Module.
 
 ### Erlaubte Dateiformate
 
@@ -135,6 +135,39 @@ Alle Gerätekonfigurationen teilen die folgenden Felder:
 | `BackupRepositoryFolder` | ja          | Name des Verzeichnisses auf dem Gerät, in das gesichert wird                                                          |
 | `Name`                   | nein        | Anzeigename der Konfiguration; muss ein gültiger Pfadbestandteil sein; wird auf `UUID` gesetzt, falls nicht angegeben |
 | `ExcludePatternsFile`    | nein        | Pfad zu einer Datei mit Ausschlussmustern (`rsync`-Format)                                                            |
+| `PreScript`              | nein        | Ausführbare Datei vor der Sicherung dieses Geräts                                                                     |
+| `PostScript`             | nein        | Ausführbare Datei nach der Sicherung dieses Geräts                                                                    |
+
+#### Backup-Skripte
+
+Jedes Skript kann als Pfad oder als Liste aus Pfad und Argumenten angegeben
+werden, z.B. `PreScript: ["/pfad/zum/skript", "pre"]` in YAML. Relative Pfade
+beziehen sich auf das aktuelle Arbeitsverzeichnis, nicht auf die
+Konfigurationsdatei; `~` wird expandiert. Beim Einlesen der Konfiguration muss
+das Skript eine ausführbare Datei sein. Argumente werden direkt, ohne Shell,
+übergeben.
+
+Skripte laufen nur für von `backup` ausgewählte Geräte, nicht bei `open` oder
+`close`. Das Pre-Skript läuft vor dem Öffnen des Sicherungsgeräts, das
+Post-Skript nach dem Versuch, dieses zu schließen, auch wenn Backup oder
+Pre-Skript fehlschlagen.
+Ein fehlgeschlagenes Pre-Skript verhindert das Backup dieses Geräts. Kann ein
+Skript nicht gestartet werden oder endet es mit einem Fehlercode, endet der
+Befehl mit einem Fehlerstatus. Bei erzwungenem Prozessabbruch ist die
+Bereinigung nicht garantiert.
+
+Das Skript erbt die Umgebung, wobei vorhandene `BUTTER_BACKUP_`-Variablen durch
+die anwendbaren globalen und aktuellen Geräteoptionen ohne `null` ersetzt
+werden. Die Namen sind in Großbuchstaben mit Unterstrichen, z.B.
+`BUTTER_BACKUP_SUDO_PASS_CMD` und `BUTTER_BACKUP_DEVICE_PASS_CMD`. Strings und
+Pfade werden als Text, Listen, Mengen und Zuordnungen als JSON übergeben (die
+Reihenfolge von Mengen ist nicht festgelegt). Andere Gerätekonfigurationen
+werden nicht übergeben. Die Werte können sensible Passwortbefehle enthalten;
+daher nur vertrauenswürdige Skripte verwenden und auf deren Ausgabe achten.
+
+Quellpfade werden beim Einlesen der Konfiguration vor dem Pre-Skript geprüft.
+Pfade auf einem durch das Pre-Skript eingehängten Laufwerk müssen daher zu
+diesem Zeitpunkt bereits existieren.
 
 #### BtrFSRsync-spezifische Felder
 

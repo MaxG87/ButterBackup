@@ -88,8 +88,7 @@ information necessary to create backups for that target device. This includes
 the specific files and directories to be backed up.
 
 Examples of configuration files can be found in the `examples/` directory.
-There is one file per supported format. Each example file contains all possible
-fields, including optional ones, and one example for each module.
+There is one file per supported format, with an example for each module.
 
 ### Supported File Formats
 
@@ -130,6 +129,35 @@ All device configurations share the following fields:
 | `BackupRepositoryFolder` | yes       | Name of the directory on the device to which the backup is being made                                  |
 | `Name`                   | no        | Display name of the configuration; must be a valid path component; is set to `UUID` if not specified   |
 | `ExcludePatternsFile`    | no        | Path to a file with exclusion patterns (`rsync` format)                                                |
+| `PreScript`              | no        | Executable to run before backing up this device                                                        |
+| `PostScript`             | no        | Executable to run after backing up this device                                                         |
+
+#### Backup scripts
+
+Each script can be a path or a list containing the path followed by arguments,
+for example `PreScript: ["/path/to/script", "pre"]` in YAML. Relative paths
+are relative to the current working directory, not the configuration file;
+`~` is expanded. The script must be an executable file when the configuration
+is read. Arguments are passed directly, without a shell.
+
+Scripts run only for devices selected by `backup`, not for `open` or `close`.
+The pre-script runs before the backup device is opened; the post-script runs
+after cleanup of the device is attempted, including when the backup or pre-script fails. A failed
+pre-script prevents that device's backup. A script that cannot be started or
+exits nonzero causes a nonzero command exit status. Cleanup is not guaranteed
+if the process is forcibly terminated.
+
+The script inherits the environment, except existing `BUTTER_BACKUP_` variables
+are replaced by the applicable non-null global and current device options.
+Names are uppercase snake case, such as `BUTTER_BACKUP_SUDO_PASS_CMD` and
+`BUTTER_BACKUP_DEVICE_PASS_CMD`. Strings and paths are passed as text; lists,
+sets and mappings are JSON (set order is unspecified). Other device
+configurations are not included. These values may contain sensitive password
+commands; only use trusted scripts and take care with their output.
+
+Source paths are validated when the configuration is read, before any
+pre-script runs. Paths on a drive mounted by the pre-script must therefore
+already exist at validation time.
 
 #### Fields specific to BtrFSRsync
 
