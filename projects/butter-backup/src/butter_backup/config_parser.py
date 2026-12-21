@@ -1,5 +1,6 @@
 import abc
 import json
+import os
 import sys
 import tomllib
 import typing as t
@@ -43,6 +44,26 @@ class BaseConfig(BaseModel, abc.ABC):
     ExcludePatternsFile: FilePath | None = None
     UUID: uuid.UUID
     Name: t.Annotated[str, Field(min_length=1)]
+    PreScript: Path | list[str | Path] | None = None
+    PostScript: Path | list[str | Path] | None = None
+
+    @field_validator("PreScript", "PostScript")
+    @classmethod
+    def validate_script(
+        cls, script: Path | list[str | Path] | None
+    ) -> Path | list[str | Path] | None:
+        if script is None:
+            return None
+        if isinstance(script, list) and not script:
+            raise ValueError("Das Skript muss einen ausführbaren Dateipfad enthalten.")
+        path = Path(script[0] if isinstance(script, list) else script).expanduser()
+        if not path.is_file():
+            raise ValueError(f"Skript {path} existiert nicht oder ist keine Datei.")
+        if not os.access(path, os.X_OK):
+            raise ValueError(f"Skript {path} ist nicht ausführbar.")
+        if isinstance(script, list):
+            return [path, *script[1:]]
+        return path
 
     @model_validator(mode="before")
     @classmethod
