@@ -8,7 +8,7 @@ readme = "README.md"
 license = "GPL-3.0-or-later"
 dependencies = [
     "loguru>=0.8.0",
-    "msgspec>=0.22.0",
+    "msgspec>=0.23.0",
     "shell-interface",
 ]
 requires-python = ">=3.11"
